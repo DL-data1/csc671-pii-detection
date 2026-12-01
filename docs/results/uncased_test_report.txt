@@ -1,0 +1,12 @@
+                precision    recall  f1-score   support
+
+         EMAIL     0.9722    1.0000    0.9859       384
+  NAME_STUDENT     0.9892    0.9806    0.9849      1032
+     PHONE_NUM     0.9791    0.9669    0.9730       242
+STREET_ADDRESS     0.9799    0.9396    0.9593       364
+  URL_PERSONAL     0.9697    0.9697    0.9697        66
+      USERNAME     0.9706    0.9706    0.9706        68
+
+     micro avg     0.9822    0.9750    0.9786      2156
+     macro avg     0.9768    0.9712    0.9739      2156
+  weighted avg     0.9823    0.9750    0.9785      2156

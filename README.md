@@ -32,6 +32,21 @@ python scripts/train.py --lr 3e-5 --run-name lr3e-5
 - **Outputs:** the best model + tokenizer, `train_info.json` (hyperparameters, per-epoch metrics, loss curve, runtime, GPU) and `val_report.txt` in `models/<run-name>/`. A copy of the summary goes to `docs/results/<run-name>.json` (tracked) for the experiment table. Results are written up in `docs/training.md`.
 - The test split is never used for training or model selection.
 
+## Final test-set evaluation
+# (This block of the README was written by Copilot, please see evaluation.py file for full disclaimer.)
+
+Run the final uncased model against the labeled test split:
+
+```bash
+python scripts/evaluation.py
+```
+
+The script evaluates all documents in `data/raw/test.csv` using document-level
+entity precision, recall, and F1, and saves a JSON summary and full seqeval
+report as `docs/results/uncased_test.json` and
+`docs/results/uncased_test_report.txt`. Use `--model`, `--data-dir`,
+`--results-dir`, or `--run-name` to change the inputs or output location.
+
 ## Tuning and final model (issue #8)
 
 The final model is `distilbert-base-uncased` trained with the same recipe (`python scripts/train.py --run-name uncased --model-name distilbert-base-uncased`): validation F1 0.985 vs 0.973 for the cased baseline, and 0.967 vs 0.942 on an unseen prompt style. See `docs/tuning.md` for how it was chosen and `docs/experiments.md` for every run.

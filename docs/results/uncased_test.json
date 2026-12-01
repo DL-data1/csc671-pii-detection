@@ -1,0 +1,51 @@
+{
+  "run_name": "uncased_test",
+  "model": "C:\\Users\\JT_th\\Desktop\\Deep Learning\\csc671-pii-detection\\models\\uncased",
+  "test_file": "C:\\Users\\JT_th\\Desktop\\Deep Learning\\csc671-pii-detection\\data\\raw\\test.csv",
+  "test_docs": 444,
+  "test_windows": 480,
+  "max_length": 512,
+  "stride": 128,
+  "precision": 0.9822,
+  "recall": 0.975,
+  "f1": 0.9786,
+  "macro_f1": 0.9739,
+  "per_type": {
+    "NAME_STUDENT": {
+      "precision": 0.9892,
+      "recall": 0.9806,
+      "f1-score": 0.9849,
+      "support": 1032.0
+    },
+    "STREET_ADDRESS": {
+      "precision": 0.9799,
+      "recall": 0.9396,
+      "f1-score": 0.9593,
+      "support": 364.0
+    },
+    "PHONE_NUM": {
+      "precision": 0.9791,
+      "recall": 0.9669,
+      "f1-score": 0.973,
+      "support": 242.0
+    },
+    "EMAIL": {
+      "precision": 0.9722,
+      "recall": 1.0,
+      "f1-score": 0.9859,
+      "support": 384.0
+    },
+    "URL_PERSONAL": {
+      "precision": 0.9697,
+      "recall": 0.9697,
+      "f1-score": 0.9697,
+      "support": 66.0
+    },
+    "USERNAME": {
+      "precision": 0.9706,
+      "recall": 0.9706,
+      "f1-score": 0.9706,
+      "support": 68.0
+    }
+  }
+}
