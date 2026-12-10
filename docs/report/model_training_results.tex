@@ -1,0 +1,373 @@
+% Draft report sections for issue #12: model architecture, training,
+% optimization, experimental results. IEEE conference format to match the
+% figures in docs/figures. Build: pdflatex model_training_results.tex (twice).
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{url}
+\graphicspath{{../figures/}}
+
+\newcommand{\lbl}[1]{\texttt{\small #1}}
+
+\begin{document}
+
+\title{PII Detection with DistilBERT:\\Model, Training, Optimization, and Results}
+\author{\IEEEauthorblockN{CSC 671 Deep Learning, Fall 2026}
+\IEEEauthorblockA{Draft sections for the team report (issue \#12)}}
+\maketitle
+
+% =====================================================================
+\section{Model Architecture}
+\label{sec:model}
+
+\subsection{Why a Pretrained Language Model}
+
+Whether a word is personally identifiable information (PII) depends on its
+context, not on the word alone. Our training data contains clear examples.
+``Martin'' is the writer's surname in ``My name is Nikolai Martin'' but part
+of a company name in ``At Lockheed Martin, I contributed\ldots''. ``Lincoln''
+belongs to a street address in ``97 Lincoln Street'' but not in ``Lincoln
+Elementary School'', and ``Einstein'' in ``the theories of Einstein'' is not
+labeled at all. A detector that looks at one word at a time, such as a
+regular expression or a list of known names, cannot tell these cases apart. It
+has to read the surrounding words.
+
+This is why we fine-tuned a pretrained transformer instead of training a
+network from scratch. Our training set has 3,547 documents, far too few to
+learn English word meaning and sentence structure from nothing. A pretrained
+language model has already learned contextual word representations from a
+large unlabeled corpus, so fine-tuning only has to learn the PII decision on
+top of them. Its self-attention~\cite{vaswani2017} is bidirectional: the
+representation of each word depends on the words both before and after it. A
+static word embedding, by contrast, gives ``Martin'' the same vector in every
+sentence. We did not train a from-scratch baseline, so this is a design
+choice rather than a measured comparison.
+
+We use DistilBERT~\cite{sanh2019}, a smaller version of
+BERT~\cite{devlin2019} trained by knowledge distillation on the same corpus
+(English Wikipedia and BookCorpus). It is 40\% smaller and 60\% faster than
+BERT-base while keeping 97\% of its language-understanding performance. It fits
+on our 8\,GB GPU, and one full training run takes about 200\,s, which made it
+affordable to repeat runs with several random seeds (Section~\ref{sec:tuning}).
+
+\subsection{Encoder and Classification Head}
+
+DistilBERT-base has 6 transformer layers with 12 attention heads, a hidden
+size of 768, a feed-forward size of 3,072, dropout of 0.1, a WordPiece
+vocabulary of 30,522 subwords, and at most 512 input positions. For token
+classification we add a dropout layer ($p=0.1$) and one linear layer that maps
+each token's final 768-dimensional hidden state to 13 logits: \lbl{O} plus a
+\lbl{B-} and an \lbl{I-} tag for each of the six PII types. The head adds
+9,997 randomly initialized parameters to the 66.4\,M in the encoder, and all
+weights are fine-tuned end to end.
+
+The loss is the token-level cross-entropy over the 13 tags. Only the first
+subword of each word carries a label; the remaining subwords and the special
+tokens are labeled $-100$ and ignored by the loss. Label alignment and the
+sliding window used for long documents are described in the methodology
+section.
+
+% =====================================================================
+\section{Training Setup}
+\label{sec:training}
+
+Table~\ref{tab:config} lists the configuration of the final model. We
+optimize with AdamW~\cite{loshchilov2019} (learning rate $5\times10^{-5}$,
+weight decay 0.01) and a learning rate that warms up linearly over the first
+10\% of steps and then decays linearly to zero. With the uncased tokenizer the
+3,547 training documents produce 3,899 windows of at most 512 subwords, so 5
+epochs at batch size 8 are 2,440 optimizer steps (244 of them warmup). The
+model is implemented with PyTorch~2.10 and Hugging Face
+Transformers~5.23~\cite{wolf2020}.
+
+\begin{table}[t]
+\centering
+\caption{Training configuration of the final model}
+\label{tab:config}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Base model & \lbl{distilbert-base-uncased} \\
+Optimizer & AdamW, lr $5\times10^{-5}$, weight decay 0.01 \\
+Schedule & linear decay, 10\% linear warmup \\
+Batch size / epochs & 8 windows / 5 \\
+Input windows & 512 subwords, 128-subword overlap \\
+Training data & 3,547 documents (3,899 windows) \\
+Validation data & 443 documents (484 windows) \\
+Precision / seed & fp16 mixed precision / 42 \\
+Checkpoint selection & best validation entity-level F1 \\
+Hardware & NVIDIA RTX 2080 SUPER, 8\,GB \\
+Training time & 199\,s (5 epochs) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Checkpoint selection.} After every epoch the model is evaluated on the
+validation set. A word that appears in two overlapping windows gets the
+average of its logits from both windows, and whole documents are scored with
+entity-level micro F1. We keep the checkpoint with the highest validation F1.
+The test split was never used for training, tuning, or model selection.
+
+\textbf{Compute.} All runs used a single NVIDIA RTX 2080 SUPER (8\,GB). Training
+fits in memory at batch size 8 with mixed precision. A 5-epoch run takes about
+200\,s and a full pass over the validation set about 2.5\,s, so the 9-run sweep
+in Section~\ref{sec:tuning} took about 40 minutes.
+
+\textbf{Pilot run.} A first run on only 200 training documents, with long
+documents cut off at 512 subwords, reached an F1 of 0.78 on a 50-document
+validation sample and found no URLs or usernames at all (F1 of 0.00 for both).
+Trained on the full set with sliding windows, the cased model reached 0.973 on
+the full validation set.
+
+% =====================================================================
+\section{Hyperparameter Tuning and Class Imbalance}
+\label{sec:tuning}
+
+\subsection{Protocol}
+
+Validation scores are close to the ceiling, so we first measured how much they
+move from random seed alone. Three seeds of the cased baseline gave an F1 of
+$0.971 \pm 0.002$. The validation set has 2,163 entities, so a single entity
+moves micro F1 by about 0.05 points, and the rare types URL (64 entities) and
+USERNAME (76) move by about 1.5 points per entity. Before running the sweep we
+fixed a rule: a change counts as an improvement only if it beats the baseline
+by more than the seed spread. We changed one setting at a time from the cased
+baseline, and each run chose its best epoch on validation.
+
+\subsection{Sweep Results}
+
+\begin{table}[t]
+\centering
+\caption{One-change-at-a-time sweep (validation, best epoch)}
+\label{tab:sweep}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Change from baseline & P & R & F1 & Macro F1 \\
+\midrule
+Baseline, cased (3 seeds) & .967 & .975 & .971 $\pm$ .002 & .956 \\
+Learning rate $3\times10^{-5}$ & .968 & .976 & .972 & .958 \\
+Learning rate $8\times10^{-5}$ & .969 & .974 & .971 & .956 \\
+Batch size 16 & .967 & .975 & .971 & .957 \\
+8 epochs (1 seed) & .974 & .980 & .977 & .964 \\
+Class weights, cap 10 & .950 & .976 & .962 & .943 \\
+Class weights, cap 50 & .948 & .978 & .963 & .935 \\
+\textbf{Uncased (3 seeds)} & \textbf{.985} & \textbf{.984} & \textbf{.985 $\pm$ .001} & \textbf{.976} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:sweep} shows the results. Changing the learning rate or batch
+size stayed within the seed noise. Training for 8 epochs reached 0.977 (best
+epoch 7), which shows that the cased model was still improving at epoch 5,
+but this was a single seed. Switching to the uncased model was the only
+change far outside the noise: $0.985 \pm 0.001$ over three seeds, with the
+largest gain on STREET\_ADDRESS (0.931 to 0.979, Table~\ref{tab:percat}). The
+uncased model reaches 0.977 after one epoch and levels off from epoch 2.
+
+A plausible explanation, which we did not test, is tokenization. The uncased
+tokenizer lowercases text and removes accents, so names, usernames, and URL
+parts split into fewer and more common pieces. For example, \lbl{AnaPérez}
+becomes \lbl{Ana \#\#P \#\#é \#\#rez} with the cased tokenizer but
+\lbl{ana \#\#per \#\#ez} with the uncased one. Capitalization is also not a
+reliable PII signal in this generated text.
+
+We did not tune the network size, activation function, or optimizer. These
+are fixed by the pretrained architecture or kept at standard fine-tuning
+defaults, and the repeated seeds play the role of random restarts.
+
+\subsection{Class Imbalance}
+
+The \lbl{O} tag accounts for 97.1\% of word labels, and the rarest tags,
+\lbl{B-URL\_PERSONAL} and \lbl{B-USERNAME}, occur on only 490 and 574 training
+words. We tried three remedies.
+
+\textbf{Class-weighted loss.} We weighted the cross-entropy by the square
+root of inverse class frequency, capped at 10 (which in practice weights every
+PII tag 10 times more than \lbl{O}) or at 50 (which weights URL and USERNAME
+43 to 46 times more). Compared with the same seed unweighted, recall barely
+changed (0.976 to 0.976 and 0.978) while precision fell (0.969 to 0.950 and
+0.948), lowering F1 by about one point. The unweighted model already finds
+nearly every entity, so weighting mostly adds false positives.
+
+\textbf{Lower decision threshold for \lbl{O}.} Subtracting a constant from
+the \lbl{O} logit before the argmax makes the model more willing to predict
+PII. To avoid choosing and reporting on the same documents, we split the
+validation set in half, chose the offset on one half, and scored it on the
+other, in both directions. The best offset was 0 on both halves. On the full
+validation set, offsets of 0.5 and 1.0 lowered F1 from 0.985 to 0.984 and
+0.983.
+
+\textbf{Down-sampling documents without PII.} This was not applicable, since
+only 9 of the 3,547 training documents contain no PII.
+
+In short, the class imbalance did not need correcting. This is a negative
+result, but a useful one: the standard remedies all lowered the score.
+
+\subsection{Generalization Tie-Break}
+
+The documents were generated from 8 prompt templates, which form 4 prompt
+styles with 2 variants each, and every style appears in the training,
+validation, and test splits. Validation therefore measures performance on
+familiar kinds of text. To make sure the uncased model was not just better
+at familiar text, we retrained the finalists without one whole style (styles
+0 and 4, 628 documents, about 16\% of the training data), chose the best epoch
+on the remaining validation documents, and scored the held-out documents once.
+
+\begin{table}[t]
+\centering
+\caption{Held-out prompt style (trained without styles 0/4)}
+\label{tab:holdout}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Model & Val F1 (seen) & Held-out F1 & Held-out ADDR. \\
+\midrule
+Cased, 5 epochs & .972 & .942 & .858 \\
+Cased, 8 epochs & .976 & .944 & .856 \\
+\textbf{Uncased, 5 epochs} & \textbf{.985} & \textbf{.967} & \textbf{.922} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:holdout} shows that the uncased model stays ahead on the unseen
+style (0.967 against 0.942), so it is our final model: the baseline recipe
+with \lbl{distilbert-base-uncased}, seed 42, and the checkpoint from epoch 2.
+Both models lose accuracy on the new style, mostly on street addresses.
+Because styles 0/4 were used for this choice, they should not be reused as
+the reported generalization test.
+
+% =====================================================================
+\section{Experimental Results}
+\label{sec:results}
+
+\subsection{Training Curves}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_val_f1_epochs.pdf}
+\caption{Validation entity-level F1 after each epoch. Solid lines are the mean
+over three seeds and shaded bands the min--max range; the dashed line is a
+single 8-epoch cased run. The uncased model levels off at 0.984--0.985 from
+epoch 2, while the cased model is still improving at epoch 5. The star marks
+the selected checkpoint.}
+\label{fig:valf1}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_loss_curves.pdf}
+\caption{Training loss (every 50 steps) and validation loss (every epoch) for
+(a) cased and (b) uncased DistilBERT, seed 42, on a log scale. Validation loss
+flattens after epoch 2 with no rise that would indicate overfitting.}
+\label{fig:loss}
+\end{figure}
+
+Fig.~\ref{fig:valf1} shows validation F1 by epoch and Fig.~\ref{fig:loss} the
+loss curves. Training loss falls from 1.6 to about $10^{-3}$, and validation
+loss levels off after epoch 2 at about $3\times10^{-3}$ for the cased model
+and $2\times10^{-3}$ for the uncased model. Validation loss does not rise
+again within five epochs, so neither model shows signs of overfitting.
+
+\subsection{Final Model on the Validation Set}
+
+The final model (seed 42) reaches a precision of 0.987, a recall of 0.984, an
+entity-level micro F1 of 0.985, and a macro F1 of 0.978 on the validation set.
+Table~\ref{tab:percat} compares the two tokenizers by category, averaged over
+three seeds. USERNAME is the weakest category (0.946), followed by PHONE\_NUM
+(0.972). Results on the held-out test set are reported in the evaluation
+section.
+
+\begin{table}[t]
+\centering
+\caption{Validation F1 by category, mean of 3 seeds}
+\label{tab:percat}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Category & Entities & Cased & Uncased \\
+\midrule
+NAME\_STUDENT & 1,048 & .992 & .993 \\
+STREET\_ADDRESS & 351 & .931 & .979 \\
+PHONE\_NUM & 252 & .951 & .972 \\
+EMAIL & 372 & .975 & .984 \\
+URL\_PERSONAL & 64 & .966 & .982 \\
+USERNAME & 76 & .921 & .946 \\
+\midrule
+Micro F1 & 2,163 & .971 & \textbf{.985} \\
+Macro F1 & & .956 & \textbf{.976} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Does the Model Use Context?}
+
+To check the motivation in Section~\ref{sec:model}, we looked at every
+validation occurrence of eight ambiguous words (Martin, Lincoln, Washington,
+Einstein, Shakespeare, Jordan, Edison, and Newton). All 19 occurrences were
+labeled correctly: 14 uses of ``Martin'' as a person's name, ``Lockheed
+Martin'' and ``Lincoln Elementary School'' as not PII, and ``Washington'' and
+``Edison'' as parts of street addresses. We also wrote new sentences the model
+had never seen (Table~\ref{tab:context}). The same name, ``Michael Jordan'', is
+tagged when the writer introduces themselves and ignored when the sentence is
+about the basketball player.
+
+\begin{table}[t]
+\centering
+\caption{Final model on new sentences (shortened). Tagged spans in bold.}
+\label{tab:context}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.68\columnwidth}>{\raggedright\arraybackslash}p{0.27\columnwidth}@{}}
+\toprule
+Sentence & Output \\
+\midrule
+My name is \textbf{Michael Jordan} and I coach a youth basketball team\ldots & NAME \\
+Growing up, I watched Michael Jordan win six championships\ldots & nothing \\
+Hi, I'm \textbf{Martin Lopez}. I recently finished an internship at Lockheed Martin\ldots & NAME only \\
+I spent the summer reading Shakespeare and Einstein's essays\ldots & nothing \\
+I teach at Lincoln Elementary School and live at \textbf{42 Lincoln Street}\ldots & ADDRESS only \\
+After visiting Washington, D.C., I moved to \textbf{18 Washington Avenue}\ldots & ADDRESS only \\
+My mentor, Taylor Swift, is a nurse at the clinic where I volunteer\ldots & nothing \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The last row shows what the model actually learned. It does not know who is
+famous. In this dataset only the person the text is about is labeled, so the
+model learned to tag that person's details, and a private third party such as
+the mentor is left untagged, just like a public figure. The model therefore
+uses context to decide whether a name belongs to the text's subject, which is
+the task the labels define. Detecting PII about other people mentioned in a
+text is outside its scope, and it also misses PII formats that never appear in
+training, such as the US phone format \lbl{415-555-1234}. Both are discussed
+with the limitations.
+
+% =====================================================================
+\begin{thebibliography}{5}
+
+\bibitem{vaswani2017}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez,
+\L.~Kaiser, and I.~Polosukhin, ``Attention is all you need,'' in
+\emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2017.
+
+\bibitem{devlin2019}
+J.~Devlin, M.-W. Chang, K.~Lee, and K.~Toutanova, ``BERT: Pre-training of deep
+bidirectional transformers for language understanding,'' in \emph{Proc.
+NAACL-HLT}, 2019, pp. 4171--4186.
+
+\bibitem{sanh2019}
+V.~Sanh, L.~Debut, J.~Chaumond, and T.~Wolf, ``DistilBERT, a distilled version
+of BERT: Smaller, faster, cheaper and lighter,'' \emph{arXiv preprint
+arXiv:1910.01108}, 2019.
+
+\bibitem{loshchilov2019}
+I.~Loshchilov and F.~Hutter, ``Decoupled weight decay regularization,'' in
+\emph{Proc. Int. Conf. Learning Representations (ICLR)}, 2019.
+
+\bibitem{wolf2020}
+T.~Wolf \emph{et al.}, ``Transformers: State-of-the-art natural language
+processing,'' in \emph{Proc. EMNLP: System Demonstrations}, 2020, pp. 38--45.
+
+\end{thebibliography}
+
+\end{document}
