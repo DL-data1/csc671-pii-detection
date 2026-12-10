@@ -41,3 +41,8 @@ int main() {
 
     return 0;
 }
+
+// # AI Assistance Disclosure:
+// # OpenAI's ChatGPT was used to assist with code development,
+// # debugging, implementation guidance, and code explanation.
+// # I reviewed what GPT made and understood.

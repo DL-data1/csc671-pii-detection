@@ -5,6 +5,10 @@ import subprocess
 
 import pandas as pd
 from seqeval.metrics import classification_report
+# AI Assistance Disclosure:
+# OpenAI's ChatGPT was used to assist with code development,
+# debugging, implementation guidance, and code explanation.
+# I reviewed what GPT made and understood.
 
 
 TYPES = {

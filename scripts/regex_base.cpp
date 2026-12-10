@@ -21,6 +21,12 @@ using namespace std;
 //
 // 데이터셋이 whitespace-split token 단위로 label을 붙이기 때문에
 // exact-match evaluation에 맞추기 위한 처리.
+
+// # AI Assistance Disclosure:
+// # OpenAI's ChatGPT was used to assist with code development,
+// # debugging, implementation guidance, and code explanation.
+// # I reviewed what GPT made and understood.
+
 pair<int, int> expandToWordBoundary(
     const string& text,
     int start,

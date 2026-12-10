@@ -18,6 +18,12 @@ Example output:
     My name is [[NAME_STUDENT: John Smith]] and my email is
     [[EMAIL: john@example.com.]]
     
+# AI Assistance Disclosure:
+# OpenAI's ChatGPT was used to assist with code development,
+# debugging, implementation guidance, and code explanation.
+# I reviewed what GPT made and understood.
+
+    
 1. 입력을 받는다.
 2. 단어별로 스플릿해서 위치를 기록한다.
 3. 토큰화한다.

@@ -20,6 +20,11 @@ The browser interface will normally be available at:
 
     http://127.0.0.1:7860
 """
+# AI Assistance Disclosure:
+# OpenAI's ChatGPT was used to assist with code development,
+# debugging, implementation guidance, and code explanation.
+# I reviewed what GPT made and understood.
+
 
 
 import gradio as gr
